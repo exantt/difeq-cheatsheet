@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import type { Branch, Locale, Topic, UIStrings } from '../types/course';
 import { LOCALES } from '../i18n';
+import { RichMathText } from './MathText';
 
 interface TopBarProps {
   locale: Locale;
@@ -143,7 +144,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                         aria-hidden="true"
                       />
                       <span className="search-dropdown__item-text">
-                        <span className="search-dropdown__item-title">{topic.title}</span>
+                        <span className="search-dropdown__item-title">
+                          <RichMathText text={topic.title} />
+                        </span>
                         <span className="search-dropdown__item-meta">{meta}</span>
                       </span>
                     </button>

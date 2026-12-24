@@ -130,7 +130,7 @@ export const TheoryModal: React.FC<TheoryModalProps> = ({
               </span>
             </div>
             <h2 id="modal-topic-title" className="modal-title">
-              {topic.title}
+              <RichMathText text={topic.title} />
             </h2>
             {locale !== 'en' && topic.titleEn.toLowerCase() !== topic.title.toLowerCase() && (
               <p className="modal-subtitle">{topic.titleEn}</p>
@@ -449,7 +449,11 @@ export const TheoryModal: React.FC<TheoryModalProps> = ({
             <ArrowLeft size={15} aria-hidden="true" />
             <span className="modal-nav-btn__text">
               <span className="modal-nav-btn__label">{strings.modalPrevTopic}</span>
-              {prevTopic && <span className="modal-nav-btn__title">{prevTopic.title}</span>}
+              {prevTopic && (
+                <span className="modal-nav-btn__title">
+                  <RichMathText text={prevTopic.title} />
+                </span>
+              )}
             </span>
           </button>
 
@@ -469,7 +473,11 @@ export const TheoryModal: React.FC<TheoryModalProps> = ({
           >
             <span className="modal-nav-btn__text">
               <span className="modal-nav-btn__label">{strings.modalNextTopic}</span>
-              {nextTopic && <span className="modal-nav-btn__title">{nextTopic.title}</span>}
+              {nextTopic && (
+                <span className="modal-nav-btn__title">
+                  <RichMathText text={nextTopic.title} />
+                </span>
+              )}
             </span>
             <ArrowRight size={15} aria-hidden="true" />
           </button>

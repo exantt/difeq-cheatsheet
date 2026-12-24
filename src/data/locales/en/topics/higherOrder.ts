@@ -18,7 +18,7 @@ export const higherOrderTopics: Topic[] = [
   {
     id: 'higher-order-theory',
     branchId: 'higher-order',
-    title: 'Fundamental Set, Wronskian & y = yᶜ + yᵖ',
+    title: 'Fundamental Set, Wronskian & $y = y_c + y_p$',
     titleEn: 'Basic Theory & Wronskian',
     sourcePdf: 'diff eq 26 27 7.pdf',
     totalLectureExamples: higherOrderTheoryExamples.length,
@@ -206,7 +206,7 @@ export const higherOrderTopics: Topic[] = [
     totalLectureExamples: undeterminedCoeffExamples.length,
     generalFormLatex: 'L(D)y = f(x),\\quad y_p = x^r \\cdot Q(x)',
     previewExampleLatex: "y'' - y' - 2y = 2e^{-x}",
-    shortHint: 'Choose a trial form yᵖ from the RHS f(x), accounting for root multiplicity r',
+    shortHint: 'Choose a trial form y_p from the RHS f(x), accounting for root multiplicity r',
     algorithm: [
       'Solve the homogeneous equation first: find the characteristic roots $\\lambda_i$ and $y_h$.',
       'Inspect the right-hand side $f(x)$ and pick the trial form $y_p$ from the table (4 cases).',

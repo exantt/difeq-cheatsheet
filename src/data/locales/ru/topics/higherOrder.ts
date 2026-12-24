@@ -18,7 +18,7 @@ export const higherOrderTopics: Topic[] = [
   {
     id: 'higher-order-theory',
     branchId: 'higher-order',
-    title: 'ФСР, Вронскиан и y = yᶜ + yᵖ',
+    title: 'ФСР, Вронскиан и $y = y_c + y_p$',
     titleEn: 'Basic Theory & Wronskian',
     sourcePdf: 'diff eq 26 27 7.pdf',
     totalLectureExamples: higherOrderTheoryExamples.length,
@@ -206,7 +206,7 @@ export const higherOrderTopics: Topic[] = [
     totalLectureExamples: undeterminedCoeffExamples.length,
     generalFormLatex: 'L(D)y = f(x),\\quad y_p = x^r \\cdot Q(x)',
     previewExampleLatex: "y'' - y' - 2y = 2e^{-x}",
-    shortHint: 'Угадываем вид yᵖ по правой части f(x), учитывая кратность корня r',
+    shortHint: 'Угадываем вид y_p по правой части f(x), учитывая кратность корня r',
     algorithm: [
       'Сначала решите однородное уравнение: найдите корни $\\lambda_i$ характеристического уравнения и $y_h$.',
       'Посмотрите на правую часть $f(x)$ и выберите пробный вид $y_p$ из таблицы (4 случая).',

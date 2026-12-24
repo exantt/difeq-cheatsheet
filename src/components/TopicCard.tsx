@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Topic, UIStrings } from '../types/course';
-import { MathFormula } from './MathText';
+import { MathFormula, RichMathText } from './MathText';
 
 interface TopicCardProps {
   topic: Topic;
@@ -25,7 +25,9 @@ export const TopicCard: React.FC<TopicCardProps> = React.memo(
       >
         <div className="topic-card__header">
           <div className="topic-card__titles">
-            <span className="topic-card__title">{topic.title}</span>
+            <span className="topic-card__title">
+              <RichMathText text={topic.title} />
+            </span>
             {showSubtitle && topic.titleEn.toLowerCase() !== topic.title.toLowerCase() && (
               <span className="topic-card__subtitle">{topic.titleEn}</span>
             )}

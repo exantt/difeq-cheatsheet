@@ -18,7 +18,7 @@ export const higherOrderTopics: Topic[] = [
   {
     id: 'higher-order-theory',
     branchId: 'higher-order',
-    title: 'TÇK, Wronskiyen ve y = yᶜ + yᵖ',
+    title: 'TÇK, Wronskiyen ve $y = y_c + y_p$',
     titleEn: 'Basic Theory & Wronskian',
     sourcePdf: 'diff eq 26 27 7.pdf',
     totalLectureExamples: higherOrderTheoryExamples.length,
@@ -206,7 +206,7 @@ export const higherOrderTopics: Topic[] = [
     totalLectureExamples: undeterminedCoeffExamples.length,
     generalFormLatex: 'L(D)y = f(x),\\quad y_p = x^r \\cdot Q(x)',
     previewExampleLatex: "y'' - y' - 2y = 2e^{-x}",
-    shortHint: 'Sağ taraf f(x)’e göre yᵖ biçimini seçin ve r kök katlılığını unutmayın',
+    shortHint: 'Sağ taraf f(x)’e göre y_p biçimini seçin ve r kök katlılığını unutmayın',
     algorithm: [
       'Önce homojen denklemi çözün: karakteristik denklemin $\\lambda_i$ köklerini ve $y_h$’yi bulun.',
       'Sağ taraf $f(x)$’e bakın ve tablodan (4 durum) deneme $y_p$ biçimini seçin.',
