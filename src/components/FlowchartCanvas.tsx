@@ -38,12 +38,9 @@ const SMOOTHING_RATE = 20;
 const COMMIT_DEBOUNCE_MS = 110;
 const SCALE_EPS = 0.0005;
 const POS_EPS = 0.2;
-
-const SUPPORTS_CSS_ZOOM =
-  typeof window !== 'undefined' &&
-  typeof CSS !== 'undefined' &&
-  typeof CSS.supports === 'function' &&
-  CSS.supports('zoom', '1.5');
+const VIEWPORT_KEEP_VISIBLE_PX = 120;
+const MIN_PINCH_DIST_PX = 8;
+const MAX_WHEEL_STEP_PX = 120;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -57,16 +54,16 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
     const zoomReadoutRef = useRef<HTMLButtonElement>(null);
 
     // Keep all camera state in refs so pan/zoom triggers zero React re-renders
-    const currentRef = useRef<Transform>({ x: 0, y: 80, scale: 0.8 });
-    const targetRef = useRef<Transform>({ x: 0, y: 80, scale: 0.8 });
-    const committedScaleRef = useRef<number>(SUPPORTS_CSS_ZOOM ? 0.8 : 1);
+    const currentRef = useRef<Transform>({ x: 0, y: 80, scale: 0.72 });
+    const targetRef = useRef<Transform>({ x: 0, y: 80, scale: 0.72 });
 
-    const [isDragging, setIsDragging] = useState(false);
     const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
     // Track active pointers for mouse drag, 1-finger pan, and 2-finger pinch zoom
     const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
     const dragOriginRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+    const capturedPointerIdRef = useRef<number | null>(null);
+    const gestureWasPinchRef = useRef(false);
     const suppressClickRef = useRef(false);
     const lastPinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
 
@@ -74,6 +71,28 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
     const lastFrameTimeRef = useRef<number>(0);
     const commitTimerRef = useRef<number | null>(null);
     const highlightTimerRef = useRef<number | null>(null);
+
+    const setDraggingCursor = useCallback((active: boolean) => {
+      stageRef.current?.classList.toggle('canvas-stage--dragging', active);
+    }, []);
+
+    const releaseCapturedPointer = useCallback((pointerId?: number) => {
+      const id = pointerId ?? capturedPointerIdRef.current;
+      if (id === null) return;
+      const stage = stageRef.current;
+      if (stage) {
+        try {
+          if (stage.hasPointerCapture(id)) {
+            stage.releasePointerCapture(id);
+          }
+        } catch {
+          // Ignore browsers throwing when capture was already released
+        }
+      }
+      if (capturedPointerIdRef.current === id) {
+        capturedPointerIdRef.current = null;
+      }
+    }, []);
 
     const updateReadout = useCallback((scale: number) => {
       if (zoomReadoutRef.current) {
@@ -95,44 +114,76 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
       }
     }, []);
 
-    // Fast GPU-composited transform: keeps CSS zoom frozen (zero layout reflows during motion)
+    // Invariant unscaled dimensions (never affected by CSS transform)
+    const getUnscaledTreeSize = useCallback(() => {
+      const tree = treeRef.current;
+      if (!tree) return null;
+      const tw = tree.offsetWidth;
+      const th = tree.offsetHeight;
+      if (!tw || !th) return null;
+      return { tw, th };
+    }, []);
+
+    // Keep scale inside bounds and prevent dragging/zooming the entire diagram off-screen
+    const clampTransform = useCallback(
+      (t: Transform): Transform => {
+        const scale = clamp(t.scale, MIN_SCALE, MAX_SCALE);
+        const stage = stageRef.current;
+        const size = getUnscaledTreeSize();
+        if (!stage || !size) {
+          return { x: t.x, y: t.y, scale };
+        }
+
+        const vw = stage.clientWidth;
+        const vh = stage.clientHeight;
+        const sw = size.tw * scale;
+        const sh = size.th * scale;
+        const pad = Math.min(VIEWPORT_KEEP_VISIBLE_PX, vw * 0.35, vh * 0.35);
+
+        const minX = pad - sw;
+        const maxX = vw - pad;
+        const minY = pad - sh;
+        const maxY = vh - pad;
+
+        return {
+          x: clamp(t.x, Math.min(minX, maxX), Math.max(minX, maxX)),
+          y: clamp(t.y, Math.min(minY, maxY), Math.max(minY, maxY)),
+          scale,
+        };
+      },
+      [getUnscaledTreeSize],
+    );
+
+    // GPU-composited transform during active pan/zoom (zero layout reflows, 60-120fps)
     const applyLiveDomTransform = useCallback(
       (t: Transform) => {
         const viewport = viewportRef.current;
         if (!viewport) return;
-        const baseScale = SUPPORTS_CSS_ZOOM ? committedScaleRef.current : 1;
-        const gpuScale = t.scale / baseScale;
-        viewport.style.transform = `translate3d(${t.x}px, ${t.y}px, 0) scale(${gpuScale})`;
+        viewport.style.transform = `translate3d(${t.x}px, ${t.y}px, 0) scale(${t.scale})`;
         updateReadout(t.scale);
       },
       [updateReadout],
     );
 
-    // Vector commit at rest: swaps GPU scale factor into native CSS zoom for crisp fonts & KaTeX
-    const commitVectorZoom = useCallback(() => {
+    // Pure 2D transform at rest: no translate3d / no CSS zoom so fonts & layout stay
+    // crisp and identical across Chromium, Safari (macOS/iOS), Android, and Firefox
+    const commitRestTransform = useCallback(() => {
       clearCommitTimer();
       const viewport = viewportRef.current;
-      const tree = treeRef.current;
-      if (!viewport || !tree) return;
+      if (!viewport) return;
 
       const t = currentRef.current;
-      if (SUPPORTS_CSS_ZOOM) {
-        committedScaleRef.current = t.scale;
-        tree.style.zoom = String(t.scale);
-        viewport.style.transform = `translate(${Math.round(t.x)}px, ${Math.round(t.y)}px)`;
-      } else {
-        viewport.style.transform = `translate(${t.x}px, ${t.y}px) scale(${t.scale})`;
-      }
+      viewport.style.transform = `translate(${Math.round(t.x)}px, ${Math.round(t.y)}px) scale(${t.scale})`;
       updateReadout(t.scale);
     }, [clearCommitTimer, updateReadout]);
 
-    const scheduleVectorCommit = useCallback(() => {
+    const scheduleRestCommit = useCallback(() => {
       clearCommitTimer();
       commitTimerRef.current = window.setTimeout(() => {
         commitTimerRef.current = null;
-        commitVectorZoom();
+        commitRestTransform();
       }, COMMIT_DEBOUNCE_MS);
-    }, [clearCommitTimer, commitVectorZoom]);
+    }, [clearCommitTimer, commitRestTransform]);
 
     const startAnimLoop = useCallback(() => {
       clearCommitTimer();
@@ -159,7 +210,7 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
         if (converged) {
           currentRef.current = { x: targ.x, y: targ.y, scale: targ.scale };
           rafRef.current = null;
-          commitVectorZoom();
+          commitRestTransform();
           return;
         }
 
@@ -169,39 +220,24 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
       };
 
       rafRef.current = window.requestAnimationFrame(tick);
-    }, [applyLiveDomTransform, clearCommitTimer, commitVectorZoom]);
+    }, [applyLiveDomTransform, clearCommitTimer, commitRestTransform]);
 
     const applyTransform = useCallback(
       (next: Transform, animate = false) => {
-        const clamped: Transform = {
-          x: next.x,
-          y: next.y,
-          scale: clamp(next.scale, MIN_SCALE, MAX_SCALE),
-        };
+        const clamped = clampTransform(next);
         targetRef.current = clamped;
 
         if (!animate) {
           stopAnimLoop();
           currentRef.current = clamped;
-          commitVectorZoom();
+          commitRestTransform();
           return;
         }
 
         startAnimLoop();
       },
-      [commitVectorZoom, startAnimLoop, stopAnimLoop],
+      [clampTransform, commitRestTransform, startAnimLoop, stopAnimLoop],
     );
-
-    const getUnscaledTreeSize = useCallback(() => {
-      const tree = treeRef.current;
-      if (!tree) return null;
-      const rect = tree.getBoundingClientRect();
-      const currScale = currentRef.current.scale || 1;
-      const tw = rect.width / currScale;
-      const th = rect.height / currScale;
-      if (!tw || !th) return null;
-      return { tw, th };
-    }, []);
 
     const fitToView = useCallback(
       (animate = true) => {
@@ -270,14 +306,14 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
         const nextScale = clamp(base.scale * factor, MIN_SCALE, MAX_SCALE);
         const ratio = nextScale / base.scale;
 
-        targetRef.current = {
+        targetRef.current = clampTransform({
           x: px - (px - base.x) * ratio,
           y: py - (py - base.y) * ratio,
           scale: nextScale,
-        };
+        });
         startAnimLoop();
       },
-      [startAnimLoop],
+      [clampTransform, startAnimLoop],
     );
 
     const zoomCenter = useCallback(
@@ -357,25 +393,36 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
       };
     }, [clearCommitTimer, stopAnimLoop]);
 
-    // Desktop wheel & trackpad pinch zoom (non-passive so browser page doesn't scroll/zoom)
+    // Desktop wheel, trackpad pinch zoom, and Safari native gesture suppression
     useEffect(() => {
       const stage = stageRef.current;
       if (!stage) return;
 
       const handleWheel = (e: WheelEvent) => {
         e.preventDefault();
-        // Normalize line-mode wheel deltas (Firefox) to pixel scale
+        // Normalize line/page-mode wheel deltas and cap extreme trackpad momentum spikes
         let dy = e.deltaY;
         if (e.deltaMode === 1) dy *= 16;
         else if (e.deltaMode === 2) dy *= window.innerHeight;
+        dy = clamp(dy, -MAX_WHEEL_STEP_PX, MAX_WHEEL_STEP_PX);
 
-        const intensity = e.ctrlKey ? 0.01 : 0.0018;
+        const intensity = e.ctrlKey ? 0.008 : 0.0018;
         const factor = Math.exp(-dy * intensity);
         zoomTargetAtPoint(factor, e.clientX, e.clientY);
       };
 
+      const preventNativeGesture = (e: Event) => {
+        e.preventDefault();
+      };
+
       stage.addEventListener('wheel', handleWheel, { passive: false });
-      return () => stage.removeEventListener('wheel', handleWheel);
+      stage.addEventListener('gesturestart', preventNativeGesture, { passive: false });
+      stage.addEventListener('gesturechange', preventNativeGesture, { passive: false });
+      return () => {
+        stage.removeEventListener('wheel', handleWheel);
+        stage.removeEventListener('gesturestart', preventNativeGesture);
+        stage.removeEventListener('gesturechange', preventNativeGesture);
+      };
     }, [zoomTargetAtPoint]);
 
     // Keyboard shortcuts when modal is closed and no input is focused
@@ -406,7 +453,7 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
 
       stopAnimLoop();
       clearCommitTimer();
-      // Sync target to current live position so dragging grabs exactly where the user sees the canvas
+      // Sync target to live camera position so drag/pinch grabs exactly what is on screen
       targetRef.current = { ...currentRef.current };
 
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -414,15 +461,22 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
       if (pointersRef.current.size === 1) {
         dragOriginRef.current = { x: e.clientX, y: e.clientY, moved: false };
         suppressClickRef.current = false;
+        gestureWasPinchRef.current = false;
         lastPinchRef.current = null;
       } else if (pointersRef.current.size === 2) {
+        // Release single-pointer capture before multi-touch pinch so both fingers track cleanly
+        releaseCapturedPointer();
+
         const pts = Array.from(pointersRef.current.values());
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
+
         lastPinchRef.current = { dist, midX, midY };
+        dragOriginRef.current = null;
+        gestureWasPinchRef.current = true;
         suppressClickRef.current = true;
-        setIsDragging(true);
+        setDraggingCursor(true);
       }
     };
 
@@ -438,8 +492,12 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
 
-        if (lastPinchRef.current && lastPinchRef.current.dist > 0) {
-          const factor = dist / lastPinchRef.current.dist;
+        if (
+          lastPinchRef.current &&
+          dist >= MIN_PINCH_DIST_PX &&
+          lastPinchRef.current.dist >= MIN_PINCH_DIST_PX
+        ) {
+          const factor = clamp(dist / lastPinchRef.current.dist, 0.75, 1.35);
           const dMidX = midX - lastPinchRef.current.midX;
           const dMidY = midY - lastPinchRef.current.midY;
 
@@ -452,11 +510,11 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
             const nextScale = clamp(curr.scale * factor, MIN_SCALE, MAX_SCALE);
             const ratio = nextScale / curr.scale;
 
-            const next: Transform = {
+            const next = clampTransform({
               x: px - (px - (curr.x + dMidX)) * ratio,
               y: py - (py - (curr.y + dMidY)) * ratio,
               scale: nextScale,
-            };
+            });
             currentRef.current = next;
             targetRef.current = next;
             applyLiveDomTransform(next);
@@ -479,14 +537,19 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
           if (totalMoved > DRAG_THRESHOLD_PX) {
             dragOriginRef.current.moved = true;
             suppressClickRef.current = true;
-            setIsDragging(true);
-            stageRef.current?.setPointerCapture(e.pointerId);
+            setDraggingCursor(true);
+            try {
+              stageRef.current?.setPointerCapture(e.pointerId);
+              capturedPointerIdRef.current = e.pointerId;
+            } catch {
+              // Ignore synthetic pointers that cannot be captured
+            }
           }
         }
 
         if (dragOriginRef.current.moved) {
           const curr = currentRef.current;
-          const next: Transform = { x: curr.x + dx, y: curr.y + dy, scale: curr.scale };
+          const next = clampTransform({ x: curr.x + dx, y: curr.y + dy, scale: curr.scale });
           currentRef.current = next;
           targetRef.current = next;
           applyLiveDomTransform(next);
@@ -495,22 +558,30 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
     };
 
     const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-      const wasPinching = pointersRef.current.size >= 2;
       pointersRef.current.delete(e.pointerId);
+      releaseCapturedPointer(e.pointerId);
 
-      if (pointersRef.current.size < 2) {
+      if (pointersRef.current.size === 1) {
+        // Re-anchor smoothly to the remaining finger after lifting one finger from a pinch
         lastPinchRef.current = null;
+        const remaining = Array.from(pointersRef.current.values())[0];
+        dragOriginRef.current = { x: remaining.x, y: remaining.y, moved: true };
+        suppressClickRef.current = true;
+        return;
       }
 
       if (pointersRef.current.size === 0) {
-        setIsDragging(false);
+        setDraggingCursor(false);
+        const didPinch = gestureWasPinchRef.current;
         const didMove = dragOriginRef.current?.moved ?? false;
+        gestureWasPinchRef.current = false;
+        lastPinchRef.current = null;
         dragOriginRef.current = null;
 
-        if (wasPinching) {
-          scheduleVectorCommit();
+        if (didPinch) {
+          scheduleRestCommit();
         } else if (didMove) {
-          commitVectorZoom();
+          commitRestTransform();
         }
 
         if (suppressClickRef.current) {
@@ -532,7 +603,7 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
     return (
       <div
         ref={stageRef}
-        className={`canvas-stage${isDragging ? ' canvas-stage--dragging' : ''}`}
+        className="canvas-stage"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
@@ -540,20 +611,8 @@ export const FlowchartCanvas = forwardRef<FlowchartCanvasHandle, FlowchartCanvas
         role="region"
         aria-label={strings.rootNodeTitle}
       >
-        <div
-          ref={viewportRef}
-          className="canvas-viewport"
-          style={{
-            transform: SUPPORTS_CSS_ZOOM
-              ? `translate(${Math.round(currentRef.current.x)}px, ${Math.round(currentRef.current.y)}px)`
-              : `translate(${currentRef.current.x}px, ${currentRef.current.y}px) scale(${currentRef.current.scale})`,
-          }}
-        >
-          <div
-            ref={treeRef}
-            className="flowchart-tree"
-            style={SUPPORTS_CSS_ZOOM ? { zoom: currentRef.current.scale } : undefined}
-          >
+        <div ref={viewportRef} className="canvas-viewport">
+          <div ref={treeRef} className="flowchart-tree">
             {/* Root node matching the user's sketch */}
             <div className="flowchart-root">
               <div className="root-node">
